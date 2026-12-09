@@ -1,14 +1,24 @@
-﻿import sys
+
+import sys
 from pathlib import Path
-from .library.store import LibraryStore
 
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtWidgets import (
-    QApplication, QMainWindow, QWidget, QVBoxLayout,
-    QHBoxLayout, QPushButton, QLabel, QListWidget,
-    QFileDialog, QSlider, QFrame
+    QApplication,
+    QMainWindow,
+    QWidget,
+    QVBoxLayout,
+    QHBoxLayout,
+    QPushButton,
+    QLabel,
+    QListWidget,
+    QFileDialog,
+    QSlider,
+    QFrame,
 )
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput
+
+from .library.store import LibraryStore
 
 
 AUDIO_FORMATS = {
@@ -27,12 +37,15 @@ class SonarSounds(QMainWindow):
         self.tracks = []
         self.current_index = -1
 
+        self.library_store = LibraryStore()
+
         self.player = QMediaPlayer(self)
         self.audio = QAudioOutput(self)
         self.player.setAudioOutput(self.audio)
         self.audio.setVolume(0.7)
 
         self.build_ui()
+        self.load_library()
         self.connect_player()
 
     def build_ui(self):
@@ -263,6 +276,24 @@ class SonarSounds(QMainWindow):
             }
         """)
 
+    def load_library(self):
+        """Restore the saved music library when the app starts."""
+        self.library_store.remove_missing_tracks()
+
+        saved_tracks = self.library_store.get_tracks()
+
+        self.tracks = [
+            Path(track["path"])
+            for track in saved_tracks
+        ]
+
+        self.library.clear()
+
+        for track in self.tracks:
+            self.library.addItem(track.stem)
+
+        self.track_count.setText(f"{len(self.tracks)} TRACKS")
+
     def import_folder(self):
         folder = QFileDialog.getExistingDirectory(
             self, "Choose Your Music Folder"
@@ -271,15 +302,28 @@ class SonarSounds(QMainWindow):
         if not folder:
             return
 
-        paths = Path(folder).rglob("*")
         added = 0
+        paths = Path(folder).rglob("*")
 
         for path in paths:
-            if path.is_file() and path.suffix.lower() in AUDIO_FORMATS:
-                if path not in self.tracks:
-                    self.tracks.append(path)
-                    self.library.addItem(path.stem)
+            if not path.is_file():
+                continue
+
+            if path.suffix.lower() not in AUDIO_FORMATS:
+                continue
+
+            try:
+                if self.library_store.add_track(path):
+                    track = path.resolve()
+
+                    self.tracks.append(track)
+                    self.library.addItem(track.stem)
                     added += 1
+
+            except OSError as error:
+                self.statusBar().showMessage(
+                    f"Could not import {path.name}: {error}"
+                )
 
         self.track_count.setText(f"{len(self.tracks)} TRACKS")
 
@@ -289,7 +333,7 @@ class SonarSounds(QMainWindow):
             )
         else:
             self.statusBar().showMessage(
-                f"Imported {added} tracks."
+                f"Imported {added} new tracks."
             )
 
     def connect_player(self):
@@ -302,6 +346,7 @@ class SonarSounds(QMainWindow):
 
     def play_selected(self):
         index = self.library.currentRow()
+
         if index >= 0:
             self.play_track(index)
 
@@ -314,20 +359,25 @@ class SonarSounds(QMainWindow):
 
         self.player.setSource(QUrl.fromLocalFile(str(track)))
         self.player.play()
+
         self.track_label.setText(track.stem)
         self.library.setCurrentRow(index)
 
     def toggle_play(self):
         if self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState:
             self.player.pause()
+
         elif self.current_index >= 0:
             self.player.play()
+
         elif self.tracks:
             self.play_track(0)
 
     def next_track(self):
         if self.tracks:
-            self.play_track((self.current_index + 1) % len(self.tracks))
+            self.play_track(
+                (self.current_index + 1) % len(self.tracks)
+            )
 
     def previous_track(self):
         if self.tracks:
@@ -337,10 +387,13 @@ class SonarSounds(QMainWindow):
 
 def main():
     app = QApplication(sys.argv)
+
     window = SonarSounds()
     window.show()
+
     sys.exit(app.exec())
 
 
 if __name__ == "__main__":
     main()
+
