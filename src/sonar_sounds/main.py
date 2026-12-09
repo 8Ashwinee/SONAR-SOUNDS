@@ -1,5 +1,6 @@
 ﻿import sys
 from pathlib import Path
+from .library.store import LibraryStore
 
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtWidgets import (
