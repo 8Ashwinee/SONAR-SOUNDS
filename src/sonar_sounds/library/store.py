@@ -1,5 +1,8 @@
-﻿import sqlite3
+﻿
+import sqlite3
 from pathlib import Path
+
+from sonar_sounds.metadata.reader import read_metadata
 
 
 class LibraryStore:
@@ -26,20 +29,58 @@ class LibraryStore:
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     path TEXT NOT NULL UNIQUE,
                     title TEXT NOT NULL,
+                    artist TEXT NOT NULL DEFAULT 'Unknown Artist',
+                    album TEXT NOT NULL DEFAULT 'Unknown Album',
+                    duration REAL NOT NULL DEFAULT 0,
                     date_added TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 )
             """)
 
+            # Upgrade older databases without deleting existing tracks.
+            existing_columns = {
+                row["name"]
+                for row in connection.execute(
+                    "PRAGMA table_info(tracks)"
+                ).fetchall()
+            }
+
+            migrations = {
+                "artist": (
+                    "ALTER TABLE tracks ADD COLUMN "
+                    "artist TEXT NOT NULL DEFAULT 'Unknown Artist'"
+                ),
+                "album": (
+                    "ALTER TABLE tracks ADD COLUMN "
+                    "album TEXT NOT NULL DEFAULT 'Unknown Album'"
+                ),
+                "duration": (
+                    "ALTER TABLE tracks ADD COLUMN "
+                    "duration REAL NOT NULL DEFAULT 0"
+                ),
+            }
+
+            for column, sql in migrations.items():
+                if column not in existing_columns:
+                    connection.execute(sql)
+
     def add_track(self, path):
         path = Path(path).resolve()
+        metadata = read_metadata(path)
 
         with self.connect() as connection:
             cursor = connection.execute(
                 """
-                INSERT OR IGNORE INTO tracks (path, title)
-                VALUES (?, ?)
+                INSERT OR IGNORE INTO tracks
+                (path, title, artist, album, duration)
+                VALUES (?, ?, ?, ?, ?)
                 """,
-                (str(path), path.stem)
+                (
+                    str(path),
+                    metadata["title"],
+                    metadata["artist"],
+                    metadata["album"],
+                    metadata["duration"],
+                )
             )
 
             return cursor.rowcount == 1
@@ -47,7 +88,11 @@ class LibraryStore:
     def get_tracks(self):
         with self.connect() as connection:
             rows = connection.execute(
-                "SELECT id, path, title FROM tracks ORDER BY title COLLATE NOCASE"
+                """
+                SELECT id, path, title, artist, album, duration, date_added
+                FROM tracks
+                ORDER BY title COLLATE NOCASE
+                """
             ).fetchall()
 
         return [dict(row) for row in rows]
