@@ -11,10 +11,12 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QPushButton,
     QLabel,
-    QListWidget,
     QFileDialog,
     QSlider,
     QFrame,
+    QTableWidget,
+    QTableWidgetItem,
+    QHeaderView,
 )
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput
 
@@ -116,11 +118,40 @@ class SonarSounds(QMainWindow):
         self.track_count.setObjectName("trackCount")
         layout.addWidget(self.track_count)
 
-        self.library = QListWidget()
+        # Music library table
+        self.library = QTableWidget()
         self.library.setObjectName("library")
-        self.library.itemDoubleClicked.connect(self.play_selected)
+        self.library.setColumnCount(4)
+        self.library.setHorizontalHeaderLabels(
+            ["TITLE", "ARTIST", "ALBUM", "DURATION"]
+        )
+
+        self.library.setEditTriggers(
+            QTableWidget.EditTrigger.NoEditTriggers
+        )
+
+        self.library.setSelectionBehavior(
+            QTableWidget.SelectionBehavior.SelectRows
+        )
+
+        self.library.setSelectionMode(
+            QTableWidget.SelectionMode.SingleSelection
+        )
+
+        self.library.verticalHeader().setVisible(False)
+        self.library.horizontalHeader().setStretchLastSection(True)
+        self.library.horizontalHeader().setSectionResizeMode(
+            0, QHeaderView.ResizeMode.Stretch
+        )
+
+        self.library.setShowGrid(False)
+        self.library.setAlternatingRowColors(False)
+
+        self.library.cellDoubleClicked.connect(self.play_selected)
+
         layout.addWidget(self.library, 1)
 
+        # Playback bar
         player_bar = QFrame()
         player_bar.setObjectName("playerBar")
         controls = QHBoxLayout(player_bar)
@@ -228,6 +259,7 @@ class SonarSounds(QMainWindow):
                 border: 1px solid #292a35;
                 border-radius: 10px;
                 padding: 8px;
+                selection-background-color: #39304f;
             }
 
             #library::item {
@@ -237,6 +269,15 @@ class SonarSounds(QMainWindow):
 
             #library::item:selected {
                 background: #39304f;
+            }
+
+            QHeaderView::section {
+                background: #171820;
+                color: #9293a5;
+                border: none;
+                border-bottom: 1px solid #30313d;
+                padding: 12px;
+                font-weight: bold;
             }
 
             #playerBar {
@@ -277,9 +318,9 @@ class SonarSounds(QMainWindow):
         """)
 
     def load_library(self):
-        """Restore the saved music library when the app starts."""
-        self.library_store.remove_missing_tracks()
+        """Restore saved tracks and display their metadata."""
 
+        self.library_store.remove_missing_tracks()
         saved_tracks = self.library_store.get_tracks()
 
         self.tracks = [
@@ -287,14 +328,35 @@ class SonarSounds(QMainWindow):
             for track in saved_tracks
         ]
 
-        self.library.clear()
+        self.library.setRowCount(len(saved_tracks))
 
-        for track in self.tracks:
-            self.library.addItem(track.stem)
+        for row, track in enumerate(saved_tracks):
+            duration = float(track["duration"])
+            minutes = int(duration // 60)
+            seconds = int(duration % 60)
 
-        self.track_count.setText(f"{len(self.tracks)} TRACKS")
+            values = [
+                track["title"],
+                track["artist"],
+                track["album"],
+                f"{minutes}:{seconds:02d}",
+            ]
+
+            for column, value in enumerate(values):
+                item = QTableWidgetItem(str(value))
+                item.setTextAlignment(
+                    Qt.AlignmentFlag.AlignVCenter
+                    | Qt.AlignmentFlag.AlignLeft
+                )
+                self.library.setItem(row, column, item)
+
+        self.track_count.setText(
+            f"{len(self.tracks)} TRACKS"
+        )
 
     def import_folder(self):
+        """Import supported audio files into the library."""
+
         folder = QFileDialog.getExistingDirectory(
             self, "Choose Your Music Folder"
         )
@@ -303,9 +365,8 @@ class SonarSounds(QMainWindow):
             return
 
         added = 0
-        paths = Path(folder).rglob("*")
 
-        for path in paths:
+        for path in Path(folder).rglob("*"):
             if not path.is_file():
                 continue
 
@@ -314,10 +375,6 @@ class SonarSounds(QMainWindow):
 
             try:
                 if self.library_store.add_track(path):
-                    track = path.resolve()
-
-                    self.tracks.append(track)
-                    self.library.addItem(track.stem)
                     added += 1
 
             except OSError as error:
@@ -325,7 +382,7 @@ class SonarSounds(QMainWindow):
                     f"Could not import {path.name}: {error}"
                 )
 
-        self.track_count.setText(f"{len(self.tracks)} TRACKS")
+        self.load_library()
 
         if added == 0:
             self.statusBar().showMessage(
@@ -340,12 +397,19 @@ class SonarSounds(QMainWindow):
         self.player.durationChanged.connect(
             self.position.setMaximum
         )
+
         self.player.positionChanged.connect(
             self.position.setValue
         )
 
-    def play_selected(self):
-        index = self.library.currentRow()
+    def play_selected(self, row=None, column=None):
+        """Play the track selected in the library table."""
+
+        index = (
+            self.library.currentRow()
+            if row is None
+            else row
+        )
 
         if index >= 0:
             self.play_track(index)
@@ -357,14 +421,28 @@ class SonarSounds(QMainWindow):
         self.current_index = index
         track = self.tracks[index]
 
-        self.player.setSource(QUrl.fromLocalFile(str(track)))
+        self.player.setSource(
+            QUrl.fromLocalFile(str(track))
+        )
         self.player.play()
 
-        self.track_label.setText(track.stem)
-        self.library.setCurrentRow(index)
+        title_item = self.library.item(index, 0)
+        artist_item = self.library.item(index, 1)
+
+        title = title_item.text() if title_item else track.stem
+        artist = artist_item.text() if artist_item else "Unknown Artist"
+
+        self.track_label.setText(
+            f"{title} — {artist}"
+        )
+
+        self.library.selectRow(index)
 
     def toggle_play(self):
-        if self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState:
+        if (
+            self.player.playbackState()
+            == QMediaPlayer.PlaybackState.PlayingState
+        ):
             self.player.pause()
 
         elif self.current_index >= 0:
@@ -396,4 +474,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-
