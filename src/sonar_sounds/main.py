@@ -17,6 +17,9 @@ from PySide6.QtWidgets import (
     QTableWidget,
     QTableWidgetItem,
     QHeaderView,
+    QStackedWidget,
+    QListWidget,
+    QGridLayout,
 )
 
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput
@@ -26,13 +29,8 @@ from .ui.theme import APP_STYLE
 
 
 AUDIO_FORMATS = {
-    ".mp3",
-    ".wav",
-    ".flac",
-    ".m4a",
-    ".aac",
-    ".ogg",
-    ".wma",
+    ".mp3", ".wav", ".flac", ".m4a",
+    ".aac", ".ogg", ".wma",
 }
 
 
@@ -42,15 +40,15 @@ class SonarSounds(QMainWindow):
         super().__init__()
 
         self.setWindowTitle("SONAR SOUNDS")
-        self.resize(1100, 700)
-        self.setMinimumSize(850, 550)
+        self.resize(1200, 760)
+        self.setMinimumSize(950, 600)
 
         self.tracks = []
         self.current_index = -1
+        self.nav_buttons = {}
 
         self.library_store = LibraryStore()
 
-        # Audio player
         self.player = QMediaPlayer(self)
         self.audio = QAudioOutput(self)
 
@@ -61,6 +59,10 @@ class SonarSounds(QMainWindow):
         self.load_library()
         self.connect_player()
 
+    # --------------------------------------------------
+    # MAIN INTERFACE
+    # --------------------------------------------------
+
     def build_ui(self):
 
         root = QWidget()
@@ -70,9 +72,7 @@ class SonarSounds(QMainWindow):
         main.setContentsMargins(0, 0, 0, 0)
         main.setSpacing(0)
 
-        # -------------------------
         # SIDEBAR
-        # -------------------------
 
         sidebar = QFrame()
         sidebar.setObjectName("sidebar")
@@ -80,7 +80,7 @@ class SonarSounds(QMainWindow):
 
         side = QVBoxLayout(sidebar)
         side.setContentsMargins(22, 28, 18, 20)
-        side.setSpacing(8)
+        side.setSpacing(10)
 
         logo = QLabel("SONAR")
         logo.setObjectName("logo")
@@ -90,19 +90,30 @@ class SonarSounds(QMainWindow):
 
         side.addWidget(logo)
         side.addWidget(subtitle)
-        side.addSpacing(45)
+        side.addSpacing(40)
 
-        navigation_items = [
-            "HOME",
-            "MY LIBRARY",
-            "PLAYLISTS",
-            "AUDIO TOOLS",
+        section = QLabel("WORKSPACE")
+        section.setObjectName("sectionLabel")
+        side.addWidget(section)
+
+        navigation = [
+            ("HOME", 0),
+            ("MY LIBRARY", 1),
+            ("PLAYLISTS", 2),
+            ("AUDIO TOOLS", 3),
         ]
 
-        for name in navigation_items:
+        for name, index in navigation:
             button = QPushButton(name)
             button.setObjectName("navButton")
             button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.setCheckable(True)
+            button.clicked.connect(
+                lambda checked=False, page=index:
+                self.change_workspace(page)
+            )
+
+            self.nav_buttons[index] = button
             side.addWidget(button)
 
         side.addStretch()
@@ -113,53 +124,254 @@ class SonarSounds(QMainWindow):
 
         main.addWidget(sidebar)
 
-        # -------------------------
-        # MAIN CONTENT
-        # -------------------------
+        # WORKSPACE AREA
 
-        content = QWidget()
+        workspace = QWidget()
+        workspace_layout = QVBoxLayout(workspace)
+        workspace_layout.setContentsMargins(32, 28, 32, 18)
+        workspace_layout.setSpacing(16)
 
-        layout = QVBoxLayout(content)
-        layout.setContentsMargins(35, 30, 35, 20)
-        layout.setSpacing(18)
+        self.pages = QStackedWidget()
 
-        # Header
+        self.pages.addWidget(self.create_home_page())
+        self.pages.addWidget(self.create_library_page())
+        self.pages.addWidget(self.create_playlists_page())
+        self.pages.addWidget(self.create_tools_page())
+
+        workspace_layout.addWidget(self.pages, 1)
+
+        # PERSISTENT PLAYER
+
+        workspace_layout.addWidget(self.create_player_bar())
+
+        main.addWidget(workspace, 1)
+
+        # THEME
+
+        self.setStyleSheet(
+            APP_STYLE + """
+            QLabel#sectionLabel {
+                color: #737F91;
+                font-size: 10px;
+                font-weight: bold;
+                letter-spacing: 2px;
+            }
+
+            QLabel#pageTitle {
+                font-size: 27px;
+                font-weight: bold;
+                color: #E8EAF0;
+            }
+
+            QLabel#pageDescription {
+                color: #929CAB;
+                font-size: 12px;
+            }
+
+            QFrame#dashboardCard {
+                background: #1A1E26;
+                border: 1px solid #292F3B;
+                border-radius: 10px;
+            }
+
+            QLabel#cardTitle {
+                color: #AAB4C3;
+                font-size: 12px;
+            }
+
+            QLabel#cardValue {
+                color: #E8EAF0;
+                font-size: 27px;
+                font-weight: bold;
+            }
+
+            QPushButton#secondaryButton {
+                background: #202A38;
+                border: 1px solid #34465D;
+                color: #70B5FF;
+                padding: 11px 16px;
+                border-radius: 6px;
+                font-weight: bold;
+            }
+
+            QPushButton#secondaryButton:hover {
+                background: #293B51;
+            }
+
+            QPushButton#navButton:checked {
+                background: #203C5C;
+                color: #70B5FF;
+                border-left: 3px solid #2685E8;
+            }
+
+            QListWidget#recentList {
+                background: transparent;
+                border: none;
+                color: #DDE3EC;
+                outline: none;
+            }
+
+            QListWidget#recentList::item {
+                padding: 11px;
+                border-bottom: 1px solid #292F3B;
+            }
+
+            QListWidget#recentList::item:selected {
+                background: #203C5C;
+            }
+            """
+        )
+
+        self.change_workspace(0)
+
+    # --------------------------------------------------
+    # REUSABLE UI COMPONENTS
+    # --------------------------------------------------
+
+    def create_page_header(self, title, description):
+
+        layout = QVBoxLayout()
+        layout.setSpacing(7)
+
+        heading = QLabel(title)
+        heading.setObjectName("pageTitle")
+
+        subtitle = QLabel(description)
+        subtitle.setObjectName("pageDescription")
+
+        layout.addWidget(heading)
+        layout.addWidget(subtitle)
+
+        return layout
+
+    def create_stat_card(self, title):
+
+        card = QFrame()
+        card.setObjectName("dashboardCard")
+
+        layout = QVBoxLayout(card)
+        layout.setContentsMargins(20, 17, 20, 17)
+        layout.setSpacing(10)
+
+        heading = QLabel(title)
+        heading.setObjectName("cardTitle")
+
+        value = QLabel("0")
+        value.setObjectName("cardValue")
+
+        layout.addWidget(heading)
+        layout.addWidget(value)
+        layout.addStretch()
+
+        return card, value
+
+    # --------------------------------------------------
+    # HOME DASHBOARD
+    # --------------------------------------------------
+
+    def create_home_page(self):
+
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setSpacing(22)
+
+        layout.addLayout(
+            self.create_page_header(
+                "Welcome to SONAR.",
+                "Your music. Your tools. Your control.",
+            )
+        )
+
+        # QUICK ACTIONS
+
+        actions = QHBoxLayout()
+
+        import_button = QPushButton("+  Import Music")
+        import_button.setObjectName("importButton")
+        import_button.clicked.connect(self.import_folder)
+
+        library_button = QPushButton("Open Library")
+        library_button.setObjectName("secondaryButton")
+        library_button.clicked.connect(
+            lambda: self.change_workspace(1)
+        )
+
+        actions.addWidget(import_button)
+        actions.addWidget(library_button)
+        actions.addStretch()
+
+        layout.addLayout(actions)
+
+        # STATISTICS
+
+        stats = QGridLayout()
+        stats.setSpacing(14)
+
+        track_card, self.home_track_count = (
+            self.create_stat_card("TOTAL TRACKS")
+        )
+
+        playlist_card, self.home_playlist_count = (
+            self.create_stat_card("PLAYLISTS")
+        )
+
+        stats.addWidget(track_card, 0, 0)
+        stats.addWidget(playlist_card, 0, 1)
+
+        layout.addLayout(stats)
+
+        # RECENT MUSIC
+
+        recent_heading = QLabel("Recently added")
+        recent_heading.setObjectName("heading")
+
+        layout.addWidget(recent_heading)
+
+        self.recent_list = QListWidget()
+        self.recent_list.setObjectName("recentList")
+
+        self.recent_list.itemDoubleClicked.connect(
+            self.play_recent_track
+        )
+
+        layout.addWidget(self.recent_list, 1)
+
+        return page
+
+    # --------------------------------------------------
+    # MUSIC LIBRARY
+    # --------------------------------------------------
+
+    def create_library_page(self):
+
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setSpacing(16)
+
         header = QHBoxLayout()
 
-        heading = QLabel("Your Music")
-        heading.setObjectName("heading")
+        header.addLayout(
+            self.create_page_header(
+                "My Library",
+                "Your personal music collection.",
+            ),
+            1,
+        )
 
         import_button = QPushButton("+  Import Music Folder")
         import_button.setObjectName("importButton")
-        import_button.setCursor(Qt.CursorShape.PointingHandCursor)
         import_button.clicked.connect(self.import_folder)
 
-        header.addWidget(heading)
-        header.addStretch()
         header.addWidget(import_button)
 
         layout.addLayout(header)
 
-        # Description
-        description = QLabel(
-            "Your music. Your tools. Your control."
-        )
-        description.setObjectName("description")
-
-        layout.addWidget(description)
-
-        # Track count
         self.track_count = QLabel("0 TRACKS")
         self.track_count.setObjectName("trackCount")
 
         layout.addWidget(self.track_count)
 
-        # -------------------------
-        # MUSIC LIBRARY
-        # -------------------------
-
         self.library = QTableWidget()
-
         self.library.setObjectName("library")
         self.library.setColumnCount(4)
 
@@ -199,23 +411,125 @@ class SonarSounds(QMainWindow):
 
         layout.addWidget(self.library, 1)
 
-        # -------------------------
-        # PLAYBACK BAR
-        # -------------------------
+        return page
+
+    # --------------------------------------------------
+    # PLAYLISTS WORKSPACE
+    # --------------------------------------------------
+
+    def create_playlists_page(self):
+
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setSpacing(18)
+
+        layout.addLayout(
+            self.create_page_header(
+                "Playlists",
+                "Organise your music into collections.",
+            )
+        )
+
+        card = QFrame()
+        card.setObjectName("dashboardCard")
+
+        card_layout = QVBoxLayout(card)
+        card_layout.setContentsMargins(24, 24, 24, 24)
+        card_layout.setSpacing(12)
+
+        title = QLabel("Playlist management")
+        title.setObjectName("heading")
+
+        description = QLabel(
+            "Playlist creation and editing will be "
+            "implemented in the next development milestone."
+        )
+        description.setObjectName("pageDescription")
+        description.setWordWrap(True)
+
+        card_layout.addWidget(title)
+        card_layout.addWidget(description)
+
+        layout.addWidget(card)
+        layout.addStretch()
+
+        return page
+
+    # --------------------------------------------------
+    # AUDIO TOOLS WORKSPACE
+    # --------------------------------------------------
+
+    def create_tools_page(self):
+
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setSpacing(18)
+
+        layout.addLayout(
+            self.create_page_header(
+                "Audio Tools",
+                "A creative workspace for working with sound.",
+            )
+        )
+
+        tools = [
+            (
+                "Audio Editor",
+                "Edit and arrange audio recordings.",
+            ),
+            (
+                "Synthesizer",
+                "Create sounds with synthesis instruments.",
+            ),
+            (
+                "MIDI Studio",
+                "Compose and arrange MIDI performances.",
+            ),
+        ]
+
+        for name, description in tools:
+
+            card = QFrame()
+            card.setObjectName("dashboardCard")
+
+            card_layout = QVBoxLayout(card)
+            card_layout.setContentsMargins(22, 18, 22, 18)
+
+            title = QLabel(name)
+            title.setObjectName("heading")
+
+            detail = QLabel(description)
+            detail.setObjectName("pageDescription")
+
+            card_layout.addWidget(title)
+            card_layout.addWidget(detail)
+
+            layout.addWidget(card)
+
+        layout.addStretch()
+
+        return page
+
+    # --------------------------------------------------
+    # PLAYER BAR
+    # --------------------------------------------------
+
+    def create_player_bar(self):
 
         player_bar = QFrame()
         player_bar.setObjectName("playerBar")
 
         controls = QHBoxLayout(player_bar)
+        controls.setContentsMargins(16, 12, 16, 12)
         controls.setSpacing(12)
 
         self.track_label = QLabel("Nothing playing")
         self.track_label.setObjectName("trackLabel")
         self.track_label.setMinimumWidth(180)
 
-        previous = QPushButton("⏮")
-        play = QPushButton("▶")
-        next_button = QPushButton("⏭")
+        previous = QPushButton("Prev")
+        play = QPushButton("Play")
+        next_button = QPushButton("Next")
 
         for button in (previous, play, next_button):
             button.setObjectName("controlButton")
@@ -225,10 +539,7 @@ class SonarSounds(QMainWindow):
         play.clicked.connect(self.toggle_play)
         next_button.clicked.connect(self.next_track)
 
-        self.position = QSlider(
-            Qt.Orientation.Horizontal
-        )
-
+        self.position = QSlider(Qt.Orientation.Horizontal)
         self.position.setRange(0, 0)
 
         self.position.sliderMoved.connect(
@@ -241,22 +552,27 @@ class SonarSounds(QMainWindow):
         controls.addWidget(next_button)
         controls.addWidget(self.position, 1)
 
-        layout.addWidget(player_bar)
+        return player_bar
 
-        main.addWidget(content, 1)
+    # --------------------------------------------------
+    # NAVIGATION
+    # --------------------------------------------------
 
-        # -------------------------
-        # APPLICATION THEME
-        # -------------------------
+    def change_workspace(self, index):
 
-        self.setStyleSheet(APP_STYLE)
+        if not 0 <= index < self.pages.count():
+            return
 
-    # -------------------------
+        self.pages.setCurrentIndex(index)
+
+        for page_index, button in self.nav_buttons.items():
+            button.setChecked(page_index == index)
+
+    # --------------------------------------------------
     # LIBRARY MANAGEMENT
-    # -------------------------
+    # --------------------------------------------------
 
     def load_library(self):
-        """Restore saved tracks and display their metadata."""
 
         self.library_store.remove_missing_tracks()
 
@@ -298,8 +614,32 @@ class SonarSounds(QMainWindow):
             f"{len(self.tracks)} TRACKS"
         )
 
+        self.home_track_count.setText(
+            str(len(self.tracks))
+        )
+
+        self.recent_list.clear()
+
+        # Show the five most recently added tracks.
+
+        for index in reversed(range(len(saved_tracks))):
+            if index < len(saved_tracks) - 5:
+                break
+
+            track = saved_tracks[index]
+
+            title = track["title"]
+            artist = track["artist"]
+
+            self.recent_list.addItem(
+                f"{title}  —  {artist}"
+            )
+
+        self.track_count.setText(
+            f"{len(self.tracks)} TRACKS"
+        )
+
     def import_folder(self):
-        """Import supported audio files into the library."""
 
         folder = QFileDialog.getExistingDirectory(
             self,
@@ -332,20 +672,17 @@ class SonarSounds(QMainWindow):
         self.load_library()
 
         if added == 0:
-
             self.statusBar().showMessage(
                 "No new supported audio files found."
             )
-
         else:
-
             self.statusBar().showMessage(
                 f"Imported {added} new tracks."
             )
 
-    # -------------------------
-    # PLAYER CONNECTIONS
-    # -------------------------
+    # --------------------------------------------------
+    # PLAYBACK
+    # --------------------------------------------------
 
     def connect_player(self):
 
@@ -357,12 +694,7 @@ class SonarSounds(QMainWindow):
             self.position.setValue
         )
 
-    # -------------------------
-    # PLAYBACK CONTROLS
-    # -------------------------
-
     def play_selected(self, row=None, column=None):
-        """Play the track selected in the library table."""
 
         index = (
             self.library.currentRow()
@@ -373,13 +705,23 @@ class SonarSounds(QMainWindow):
         if index >= 0:
             self.play_track(index)
 
+    def play_recent_track(self, item):
+
+        index = self.recent_list.row(item)
+
+        saved_tracks = self.library_store.get_tracks()
+
+        track_index = len(saved_tracks) - 1 - index
+
+        if 0 <= track_index < len(self.tracks):
+            self.play_track(track_index)
+
     def play_track(self, index):
 
         if not 0 <= index < len(self.tracks):
             return
 
         self.current_index = index
-
         track = self.tracks[index]
 
         self.player.setSource(
@@ -415,21 +757,17 @@ class SonarSounds(QMainWindow):
             self.player.playbackState()
             == QMediaPlayer.PlaybackState.PlayingState
         ):
-
             self.player.pause()
 
         elif self.current_index >= 0:
-
             self.player.play()
 
         elif self.tracks:
-
             self.play_track(0)
 
     def next_track(self):
 
         if self.tracks:
-
             self.play_track(
                 (self.current_index + 1) % len(self.tracks)
             )
@@ -437,9 +775,7 @@ class SonarSounds(QMainWindow):
     def previous_track(self):
 
         if self.tracks:
-
             index = max(0, self.current_index - 1)
-
             self.play_track(index)
 
 
