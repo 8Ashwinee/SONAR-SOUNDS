@@ -5,6 +5,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtWidgets import (
     QApplication,
+    QLineEdit,
     QMainWindow,
     QWidget,
     QVBoxLayout,
@@ -363,7 +364,13 @@ class SonarSounds(QMainWindow):
         import_button.clicked.connect(self.import_folder)
 
         header.addWidget(import_button)
-
+        clear_button = QPushButton("Clear")
+        header.addWidget(clear_button)
+        search_input = QLineEdit()
+        
+        search_input.setPlaceholderText("Search tracks...")
+        header.addWidget(search_input)
+        clear_button.clicked.connect(search_input.clear)
         layout.addLayout(header)
 
         self.track_count = QLabel("0 TRACKS")
