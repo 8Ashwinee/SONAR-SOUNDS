@@ -1,4 +1,3 @@
-
 import sys
 from pathlib import Path
 
@@ -583,6 +582,9 @@ class SonarSounds(QMainWindow):
             for track in saved_tracks
         ]
 
+        # Disable sorting while rebuilding rows so each row is populated
+        # consistently before Qt is allowed to rearrange the table.
+        self.library.setSortingEnabled(False)
         self.library.setRowCount(len(saved_tracks))
 
         for row, track in enumerate(saved_tracks):
@@ -603,12 +605,24 @@ class SonarSounds(QMainWindow):
 
                 item = QTableWidgetItem(str(value))
 
+                # Keep the original file path attached to the title cell.
+                # Qt moves the whole row when sorting, so this data moves too.
+                if column == 0:
+                    item.setData(
+                        Qt.ItemDataRole.UserRole,
+                        str(self.tracks[row]),
+                    )
+
                 item.setTextAlignment(
                     Qt.AlignmentFlag.AlignVCenter
                     | Qt.AlignmentFlag.AlignLeft
                 )
 
                 self.library.setItem(row, column, item)
+
+        # Header clicks sort by the selected column. Clicking it again
+        # toggles between ascending and descending order.
+        self.library.setSortingEnabled(True)
 
         self.track_count.setText(
             f"{len(self.tracks)} TRACKS"
@@ -621,7 +635,6 @@ class SonarSounds(QMainWindow):
         self.recent_list.clear()
 
         # Show the five most recently added tracks.
-
         for index in reversed(range(len(saved_tracks))):
             if index < len(saved_tracks) - 5:
                 break
@@ -634,10 +647,6 @@ class SonarSounds(QMainWindow):
             self.recent_list.addItem(
                 f"{title}  —  {artist}"
             )
-
-        self.track_count.setText(
-            f"{len(self.tracks)} TRACKS"
-        )
 
     def import_folder(self):
 
@@ -696,14 +705,33 @@ class SonarSounds(QMainWindow):
 
     def play_selected(self, row=None, column=None):
 
-        index = (
+        visible_row = (
             self.library.currentRow()
             if row is None
             else row
         )
 
-        if index >= 0:
-            self.play_track(index)
+        if visible_row < 0:
+            return
+
+        title_item = self.library.item(visible_row, 0)
+
+        if title_item is None:
+            return
+
+        track_path = title_item.data(
+            Qt.ItemDataRole.UserRole
+        )
+
+        if not track_path:
+            return
+
+        try:
+            original_index = self.tracks.index(Path(track_path))
+        except ValueError:
+            return
+
+        self.play_track(original_index)
 
     def play_recent_track(self, item):
 
@@ -730,26 +758,49 @@ class SonarSounds(QMainWindow):
 
         self.player.play()
 
-        title_item = self.library.item(index, 0)
-        artist_item = self.library.item(index, 1)
+        # Find this track's current visible row. Sorting changes row
+        # positions, but the original playback order remains unchanged.
+        matching_row = -1
 
-        title = (
-            title_item.text()
-            if title_item
-            else track.stem
-        )
+        for row in range(self.library.rowCount()):
 
-        artist = (
-            artist_item.text()
-            if artist_item
-            else "Unknown Artist"
-        )
+            title_item = self.library.item(row, 0)
 
-        self.track_label.setText(
-            f"{title} — {artist}"
-        )
+            if title_item is None:
+                continue
 
-        self.library.selectRow(index)
+            track_path = title_item.data(
+                Qt.ItemDataRole.UserRole
+            )
+
+            if track_path == str(track):
+                matching_row = row
+                break
+
+        if matching_row >= 0:
+
+            title_item = self.library.item(matching_row, 0)
+            artist_item = self.library.item(matching_row, 1)
+
+            title = (
+                title_item.text()
+                if title_item
+                else track.stem
+            )
+
+            artist = (
+                artist_item.text()
+                if artist_item
+                else "Unknown Artist"
+            )
+
+            self.track_label.setText(
+                f"{title} — {artist}"
+            )
+
+            self.library.selectRow(matching_row)
+        else:
+            self.track_label.setText(track.stem)
 
     def toggle_play(self):
 
