@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
     QStackedWidget,
     QListWidget,
     QGridLayout,
+    QLineEdit,
 )
 
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput
@@ -367,10 +368,23 @@ class SonarSounds(QMainWindow):
         layout.addLayout(header)
 
         self.track_count = QLabel("0 TRACKS")
+        self.visible_tracks = []
         self.track_count.setObjectName("trackCount")
 
         layout.addWidget(self.track_count)
 
+        self.search_input = QLineEdit()
+        self.search_input.setPlaceholderText("Search by title, artist, or album...")
+        self.search_input.setClearButtonEnabled(True)
+        self.search_input.textChanged.connect(self.filter_tracks)
+
+        layout.addWidget(self.search_input)
+
+        self.no_results_label = QLabel("No songs found.")
+        self.no_results_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.no_results_label.hide()
+
+        layout.addWidget(self.no_results_label)
         self.library = QTableWidget()
         self.library.setObjectName("library")
         self.library.setColumnCount(4)
@@ -577,6 +591,7 @@ class SonarSounds(QMainWindow):
         self.library_store.remove_missing_tracks()
 
         saved_tracks = self.library_store.get_tracks()
+        self.visible_tracks = saved_tracks
 
         self.tracks = [
             Path(track["path"])
@@ -635,9 +650,38 @@ class SonarSounds(QMainWindow):
                 f"{title}  —  {artist}"
             )
 
-        self.track_count.setText(
-            f"{len(self.tracks)} TRACKS"
+            self.track_count.setText(
+                f"{len(self.tracks)} TRACKS"
         )
+    def filter_tracks(self, query):
+        results = self.library_store.search_tracks(query)
+
+        self.visible_tracks = results
+        self.library.setRowCount(len(results))
+
+        for row, track in enumerate(results):
+            duration = float(track["duration"])
+            minutes = int(duration // 60)
+            seconds = int(duration % 60)
+
+            values = [
+                track["title"],
+                track["artist"],
+                track["album"],
+                f"{minutes}:{seconds:02d}",
+            ]
+
+            for column, value in enumerate(values):
+                item = QTableWidgetItem(str(value))
+                item.setTextAlignment(
+                    Qt.AlignmentFlag.AlignVCenter
+                    | Qt.AlignmentFlag.AlignLeft
+                )
+                self.library.setItem(row, column, item)
+
+        self.track_count.setText(f"{len(results)} TRACKS")
+        self.no_results_label.setVisible(len(results) == 0)
+        self.library.setVisible(len(results) > 0)
 
     def import_folder(self):
 
@@ -695,29 +739,30 @@ class SonarSounds(QMainWindow):
         )
 
     def play_selected(self, row=None, column=None):
-
         index = (
             self.library.currentRow()
             if row is None
             else row
         )
 
-        if index >= 0:
-            self.play_track(index)
+        if 0 <= index < len(self.visible_tracks):
+            selected_track = self.visible_tracks[index]
+            selected_path = Path(selected_track["path"])
+
+            if selected_path in self.tracks:
+                original_index = self.tracks.index(selected_path)
+                self.play_track(original_index)
 
     def play_recent_track(self, item):
-
         index = self.recent_list.row(item)
 
         saved_tracks = self.library_store.get_tracks()
-
         track_index = len(saved_tracks) - 1 - index
 
         if 0 <= track_index < len(self.tracks):
             self.play_track(track_index)
 
     def play_track(self, index):
-
         if not 0 <= index < len(self.tracks):
             return
 
@@ -730,26 +775,21 @@ class SonarSounds(QMainWindow):
 
         self.player.play()
 
-        title_item = self.library.item(index, 0)
-        artist_item = self.library.item(index, 1)
+        saved_tracks = self.library_store.get_tracks()
+        track_info = saved_tracks[index]
 
-        title = (
-            title_item.text()
-            if title_item
-            else track.stem
-        )
-
-        artist = (
-            artist_item.text()
-            if artist_item
-            else "Unknown Artist"
-        )
+        title = track_info["title"]
+        artist = track_info["artist"]
 
         self.track_label.setText(
             f"{title} — {artist}"
         )
 
-        self.library.selectRow(index)
+        # Select the song if it is currently visible.
+        for row, visible_track in enumerate(self.visible_tracks):
+            if Path(visible_track["path"]) == track:
+                self.library.selectRow(row)
+                break
 
     def toggle_play(self):
 
