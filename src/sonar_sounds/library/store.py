@@ -97,6 +97,18 @@ class LibraryStore:
 
         return [dict(row) for row in rows]
 
+    def search_tracks(self, query):
+        cleaned = (query or "").strip()
+        if not cleaned:
+            return self.get_tracks()
+
+        escaped = (
+            cleaned.replace("\\", "\\\\")
+            .replace("%", "\\%")
+            .replace("_", "\\_")
+        )
+        pattern = f"%{escaped}%"
+
 
     def search_tracks(self, query):
         """Search tracks by title, artist, or album."""
@@ -113,6 +125,12 @@ class LibraryStore:
                 """
                 SELECT id, path, title, artist, album, duration, date_added
                 FROM tracks
+                WHERE title LIKE ? ESCAPE '\\' COLLATE NOCASE
+                   OR artist LIKE ? ESCAPE '\\' COLLATE NOCASE
+                   OR album LIKE ? ESCAPE '\\' COLLATE NOCASE
+                ORDER BY title COLLATE NOCASE
+                """,
+                (pattern, pattern, pattern),
                 WHERE title LIKE ?
                    OR artist LIKE ?
                    OR album LIKE ?

@@ -70,6 +70,33 @@ def test_save_and_retrieve_track_metadata(tmp_path, monkeypatch):
     assert tracks[0]["album"] == "First Album"
     assert tracks[0]["duration"] == 210.5
 
+
+def test_search_tracks_by_title_artist_and_album(tmp_path, monkeypatch):
+    from sonar_sounds.library import store as store_module
+
+    metadata_map = {
+        "track1.mp3": {
+            "title": "Neon Horizon",
+            "artist": "Synthwave Kid",
+            "album": "Night Drive",
+            "duration": 180.0,
+        },
+        "track2.mp3": {
+            "title": "Ocean Breeze",
+            "artist": "Luna",
+            "album": "Summer Waves",
+            "duration": 200.0,
+        },
+        "track3.mp3": {
+            "title": "Starlight",
+            "artist": "Echoes",
+            "album": "Midnight Echo",
+            "duration": 240.0,
+        },
+    }
+
+    for name in metadata_map:
+        (tmp_path / name).write_bytes(b"test audio")
 def test_search_tracks_by_title_artist_and_album(tmp_path, monkeypatch):
     from sonar_sounds.library import store as store_module
 
@@ -106,6 +133,31 @@ def test_search_tracks_by_title_artist_and_album(tmp_path, monkeypatch):
     monkeypatch.setattr(
         store_module,
         "read_metadata",
+        lambda path: metadata_map[path.name],
+    )
+
+    store = LibraryStore(tmp_path / "library.db")
+    for name in metadata_map:
+        store.add_track(tmp_path / name)
+
+    # Search by title (case-insensitive, partial)
+    by_title = store.search_tracks("horizon")
+    assert [t["title"] for t in by_title] == ["Neon Horizon"]
+
+    # Search by artist
+    by_artist = store.search_tracks("luna")
+    assert [t["title"] for t in by_artist] == ["Ocean Breeze"]
+
+    # Search by album
+    by_album = store.search_tracks("midnight")
+    assert [t["title"] for t in by_album] == ["Starlight"]
+
+    # Empty or whitespace query returns all tracks
+    assert len(store.search_tracks("")) == 3
+    assert len(store.search_tracks("   ")) == 3
+
+    # Non-matching query returns empty list
+    assert store.search_tracks("nonexistent") == []
         lambda path: metadata[Path(path).name],
     )
 
