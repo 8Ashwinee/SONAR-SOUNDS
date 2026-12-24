@@ -97,6 +97,33 @@ class LibraryStore:
 
         return [dict(row) for row in rows]
 
+
+    def search_tracks(self, query):
+        """Search tracks by title, artist, or album."""
+        query = query.strip()
+
+        if not query:
+            return self.get_tracks()
+
+        search_query = f"%{query}%"
+
+    
+        with self.connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT id, path, title, artist, album, duration, date_added
+                FROM tracks
+                WHERE title LIKE ?
+                   OR artist LIKE ?
+                   OR album LIKE ?
+                ORDER BY title COLLATE NOCASE
+                """,
+                (search_query, search_query, search_query)
+            ).fetchall()
+
+        return [dict(row) for row in rows]
+
+
     def remove_missing_tracks(self):
         with self.connect() as connection:
             rows = connection.execute(
