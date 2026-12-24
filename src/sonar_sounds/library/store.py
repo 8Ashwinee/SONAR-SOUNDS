@@ -97,6 +97,33 @@ class LibraryStore:
 
         return [dict(row) for row in rows]
 
+    def search_tracks(self, query):
+        cleaned = (query or "").strip()
+        if not cleaned:
+            return self.get_tracks()
+
+        escaped = (
+            cleaned.replace("\\", "\\\\")
+            .replace("%", "\\%")
+            .replace("_", "\\_")
+        )
+        pattern = f"%{escaped}%"
+
+        with self.connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT id, path, title, artist, album, duration, date_added
+                FROM tracks
+                WHERE title LIKE ? ESCAPE '\\' COLLATE NOCASE
+                   OR artist LIKE ? ESCAPE '\\' COLLATE NOCASE
+                   OR album LIKE ? ESCAPE '\\' COLLATE NOCASE
+                ORDER BY title COLLATE NOCASE
+                """,
+                (pattern, pattern, pattern),
+            ).fetchall()
+
+        return [dict(row) for row in rows]
+
     def remove_missing_tracks(self):
         with self.connect() as connection:
             rows = connection.execute(

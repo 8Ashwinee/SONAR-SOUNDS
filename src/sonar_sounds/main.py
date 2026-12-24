@@ -364,13 +364,14 @@ class SonarSounds(QMainWindow):
         import_button.clicked.connect(self.import_folder)
 
         header.addWidget(import_button)
-        clear_button = QPushButton("Clear")
-        header.addWidget(clear_button)
-        search_input = QLineEdit()
-        
-        search_input.setPlaceholderText("Search tracks...")
-        header.addWidget(search_input)
-        clear_button.clicked.connect(search_input.clear)
+        self.clear_button = QPushButton("Clear")
+        header.addWidget(self.clear_button)
+        self.search_input = QLineEdit()
+
+        self.search_input.setPlaceholderText("Search tracks...")
+        header.addWidget(self.search_input)
+        self.search_input.textChanged.connect(self.filter_library)
+        self.clear_button.clicked.connect(self.search_input.clear)
         layout.addLayout(header)
 
         self.track_count = QLabel("0 TRACKS")
@@ -417,6 +418,11 @@ class SonarSounds(QMainWindow):
         )
 
         layout.addWidget(self.library, 1)
+
+        self.empty_search_label = QLabel("No matching tracks found.")
+        self.empty_search_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.empty_search_label.setVisible(False)
+        layout.addWidget(self.empty_search_label, 1)
 
         return page
 
@@ -583,16 +589,43 @@ class SonarSounds(QMainWindow):
 
         self.library_store.remove_missing_tracks()
 
-        saved_tracks = self.library_store.get_tracks()
+        all_tracks = self.library_store.get_tracks()
+
+        self.home_track_count.setText(
+            str(len(all_tracks))
+        )
+
+        self.recent_list.clear()
+
+        # Show the five most recently added tracks.
+
+        for index in reversed(range(len(all_tracks))):
+            if index < len(all_tracks) - 5:
+                break
+
+            track = all_tracks[index]
+
+            title = track["title"]
+            artist = track["artist"]
+
+            self.recent_list.addItem(
+                f"{title}  —  {artist}"
+            )
+
+        self.filter_library(self.search_input.text())
+
+    def filter_library(self, query=""):
+
+        filtered_tracks = self.library_store.search_tracks(query)
 
         self.tracks = [
             Path(track["path"])
-            for track in saved_tracks
+            for track in filtered_tracks
         ]
 
-        self.library.setRowCount(len(saved_tracks))
+        self.library.setRowCount(len(filtered_tracks))
 
-        for row, track in enumerate(saved_tracks):
+        for row, track in enumerate(filtered_tracks):
 
             duration = float(track["duration"])
 
@@ -621,26 +654,10 @@ class SonarSounds(QMainWindow):
             f"{len(self.tracks)} TRACKS"
         )
 
-        self.home_track_count.setText(
-            str(len(self.tracks))
-        )
-
-        self.recent_list.clear()
-
-        # Show the five most recently added tracks.
-
-        for index in reversed(range(len(saved_tracks))):
-            if index < len(saved_tracks) - 5:
-                break
-
-            track = saved_tracks[index]
-
-            title = track["title"]
-            artist = track["artist"]
-
-            self.recent_list.addItem(
-                f"{title}  —  {artist}"
-            )
+        has_query = bool((query or "").strip())
+        no_matches = has_query and len(filtered_tracks) == 0
+        self.library.setVisible(not no_matches)
+        self.empty_search_label.setVisible(no_matches)
 
         self.track_count.setText(
             f"{len(self.tracks)} TRACKS"
@@ -720,8 +737,10 @@ class SonarSounds(QMainWindow):
 
         track_index = len(saved_tracks) - 1 - index
 
-        if 0 <= track_index < len(self.tracks):
-            self.play_track(track_index)
+        if 0 <= track_index < len(saved_tracks):
+            track_path = Path(saved_tracks[track_index]["path"])
+            if track_path in self.tracks:
+                self.play_track(self.tracks.index(track_path))
 
     def play_track(self, index):
 
