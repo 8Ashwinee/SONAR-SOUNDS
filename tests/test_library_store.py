@@ -1,4 +1,5 @@
-﻿from pathlib import Path
+﻿#---------------------------------------------------------------------------
+from pathlib import Path
 
 from sonar_sounds.library.store import LibraryStore
 
@@ -97,84 +98,84 @@ def test_search_tracks_by_title_artist_and_album(tmp_path, monkeypatch):
 
     for name in metadata_map:
         (tmp_path / name).write_bytes(b"test audio")
-def test_search_tracks_by_title_artist_and_album(tmp_path, monkeypatch):
-    from sonar_sounds.library import store as store_module
-
-    audio_files = [
-        tmp_path / "song1.mp3",
-        tmp_path / "song2.mp3",
-        tmp_path / "song3.mp3",
-    ]
-
-    metadata = {
-        "song1.mp3": {
-            "title": "Midnight Dreams",
-            "artist": "Arijit Singh",
-            "album": "Melody",
-            "duration": 200,
-        },
-        "song2.mp3": {
-            "title": "Sunrise",
-            "artist": "The Weeknd",
-            "album": "After Hours",
-            "duration": 180,
-        },
-        "song3.mp3": {
-            "title": "Starboy",
-            "artist": "The Weeknd",
-            "album": "Starboy Album",
-            "duration": 190,
-        },
-    }
-
-    for audio in audio_files:
-        audio.write_bytes(b"test audio")
 
     monkeypatch.setattr(
         store_module,
         "read_metadata",
-        lambda path: metadata_map[path.name],
+        lambda path: metadata_map[Path(path).name],
     )
 
     store = LibraryStore(tmp_path / "library.db")
+
     for name in metadata_map:
         store.add_track(tmp_path / name)
 
-    # Search by title (case-insensitive, partial)
+    # Search by title (case-insensitive and partial).
     by_title = store.search_tracks("horizon")
-    assert [t["title"] for t in by_title] == ["Neon Horizon"]
+    assert [track["title"] for track in by_title] == ["Neon Horizon"]
 
-    # Search by artist
+    # Search by artist.
     by_artist = store.search_tracks("luna")
-    assert [t["title"] for t in by_artist] == ["Ocean Breeze"]
+    assert [track["title"] for track in by_artist] == ["Ocean Breeze"]
 
-    # Search by album
+    # Search by album.
     by_album = store.search_tracks("midnight")
-    assert [t["title"] for t in by_album] == ["Starlight"]
+    assert [track["title"] for track in by_album] == ["Starlight"]
 
-    # Empty or whitespace query returns all tracks
+    # Search is case-insensitive.
+    assert len(store.search_tracks("SYNTHWAVE")) == 1
+
+    # Empty or whitespace query returns all tracks.
     assert len(store.search_tracks("")) == 3
     assert len(store.search_tracks("   ")) == 3
 
-    # Non-matching query returns empty list
+    # Non-matching query returns an empty list.
     assert store.search_tracks("nonexistent") == []
-        lambda path: metadata[Path(path).name],
-    )
-
-    store = LibraryStore(tmp_path / "library.db")
-
-    for audio in audio_files:
-        store.add_track(audio)
-
-    assert len(store.search_tracks("Midnight")) == 1
-    assert len(store.search_tracks("Arijit")) == 1
-    assert len(store.search_tracks("After Hours")) == 1
-    assert len(store.search_tracks("weeknd")) == 2
-    assert len(store.search_tracks("unknown")) == 0
 
 
-def test_search_tracks_empty_query_returns_all(tmp_path):
+def test_search_tracks_empty_library_returns_empty_list(tmp_path):
     store = LibraryStore(tmp_path / "library.db")
 
     assert store.search_tracks("") == []
     assert store.search_tracks("   ") == []
+
+
+def test_search_tracks_escapes_like_wildcards(tmp_path, monkeypatch):
+    from sonar_sounds.library import store as store_module
+
+    metadata_map = {
+        "song1.mp3": {
+            "title": "100% Real",
+            "artist": "Artist_One",
+            "album": "Special Album",
+            "duration": 180.0,
+        },
+        "song2.mp3": {
+            "title": "100X Real",
+            "artist": "Artist Two",
+            "album": "Another Album",
+            "duration": 200.0,
+        },
+    }
+
+    for name in metadata_map:
+        (tmp_path / name).write_bytes(b"test audio")
+
+    monkeypatch.setattr(
+        store_module,
+        "read_metadata",
+        lambda path: metadata_map[Path(path).name],
+    )
+
+    store = LibraryStore(tmp_path / "library.db")
+
+    for name in metadata_map:
+        store.add_track(tmp_path / name)
+
+    assert [track["title"] for track in store.search_tracks("%")] == [
+        "100% Real"
+    ]
+
+    assert [track["title"] for track in store.search_tracks("_One")] == [
+        "100% Real"
+    ]

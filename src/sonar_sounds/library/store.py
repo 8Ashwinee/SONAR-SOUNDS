@@ -1,4 +1,4 @@
-﻿
+﻿################
 import sqlite3
 from pathlib import Path
 
@@ -98,28 +98,22 @@ class LibraryStore:
         return [dict(row) for row in rows]
 
     def search_tracks(self, query):
+        """Search tracks by title, artist, or album."""
+
         cleaned = (query or "").strip()
+
         if not cleaned:
             return self.get_tracks()
 
+        # Escape SQL LIKE wildcards so they are treated as literal characters.
         escaped = (
             cleaned.replace("\\", "\\\\")
             .replace("%", "\\%")
             .replace("_", "\\_")
         )
+
         pattern = f"%{escaped}%"
 
-
-    def search_tracks(self, query):
-        """Search tracks by title, artist, or album."""
-        query = query.strip()
-
-        if not query:
-            return self.get_tracks()
-
-        search_query = f"%{query}%"
-
-    
         with self.connect() as connection:
             rows = connection.execute(
                 """
@@ -130,17 +124,10 @@ class LibraryStore:
                    OR album LIKE ? ESCAPE '\\' COLLATE NOCASE
                 ORDER BY title COLLATE NOCASE
                 """,
-                (pattern, pattern, pattern),
-                WHERE title LIKE ?
-                   OR artist LIKE ?
-                   OR album LIKE ?
-                ORDER BY title COLLATE NOCASE
-                """,
-                (search_query, search_query, search_query)
+                (pattern, pattern, pattern)
             ).fetchall()
 
         return [dict(row) for row in rows]
-
 
     def remove_missing_tracks(self):
         with self.connect() as connection:

@@ -1,10 +1,10 @@
+#---------------------------------------------------------------
 import sys
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtWidgets import (
     QApplication,
-    QLineEdit,
     QMainWindow,
     QWidget,
     QVBoxLayout,
@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QStackedWidget,
     QListWidget,
+    QListWidgetItem,
     QGridLayout,
     QLineEdit,
 )
@@ -44,7 +45,9 @@ class SonarSounds(QMainWindow):
         self.resize(1200, 760)
         self.setMinimumSize(950, 600)
 
+        # All tracks remain in their original library order.
         self.tracks = []
+        self.visible_tracks = []
         self.current_index = -1
         self.nav_buttons = {}
 
@@ -364,34 +367,38 @@ class SonarSounds(QMainWindow):
         import_button.clicked.connect(self.import_folder)
 
         header.addWidget(import_button)
+
         self.clear_button = QPushButton("Clear")
         header.addWidget(self.clear_button)
-        self.search_input = QLineEdit()
 
-        self.search_input.setPlaceholderText("Search tracks...")
-        header.addWidget(self.search_input)
-        self.search_input.textChanged.connect(self.filter_library)
-        self.clear_button.clicked.connect(self.search_input.clear)
         layout.addLayout(header)
 
         self.track_count = QLabel("0 TRACKS")
-        self.visible_tracks = []
         self.track_count.setObjectName("trackCount")
-
         layout.addWidget(self.track_count)
 
         self.search_input = QLineEdit()
-        self.search_input.setPlaceholderText("Search by title, artist, or album...")
+        self.search_input.setPlaceholderText(
+            "Search by title, artist, or album..."
+        )
         self.search_input.setClearButtonEnabled(True)
         self.search_input.textChanged.connect(self.filter_tracks)
 
+        # Connect the explicit Clear button after creating the input.
+        self.clear_button.clicked.connect(self.search_input.clear)
+
         layout.addWidget(self.search_input)
 
-        self.no_results_label = QLabel("No songs found.")
-        self.no_results_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.no_results_label.hide()
+        self.empty_search_label = QLabel(
+            "No matching tracks found."
+        )
+        self.empty_search_label.setAlignment(
+            Qt.AlignmentFlag.AlignCenter
+        )
+        self.empty_search_label.setVisible(False)
 
-        layout.addWidget(self.no_results_label)
+        layout.addWidget(self.empty_search_label)
+
         self.library = QTableWidget()
         self.library.setObjectName("library")
         self.library.setColumnCount(4)
@@ -431,11 +438,6 @@ class SonarSounds(QMainWindow):
         )
 
         layout.addWidget(self.library, 1)
-
-        self.empty_search_label = QLabel("No matching tracks found.")
-        self.empty_search_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.empty_search_label.setVisible(False)
-        layout.addWidget(self.empty_search_label, 1)
 
         return page
 
@@ -559,7 +561,9 @@ class SonarSounds(QMainWindow):
 
         for button in (previous, play, next_button):
             button.setObjectName("controlButton")
-            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.setCursor(
+                Qt.CursorShape.PointingHandCursor
+            )
 
         previous.clicked.connect(self.previous_track)
         play.clicked.connect(self.toggle_play)
@@ -604,101 +608,51 @@ class SonarSounds(QMainWindow):
 
         all_tracks = self.library_store.get_tracks()
 
+        # Keep the complete library in its original order.
+        self.tracks = [
+            Path(track["path"])
+            for track in all_tracks
+        ]
+
         self.home_track_count.setText(
             str(len(all_tracks))
         )
 
         self.recent_list.clear()
 
-        # Show the five most recently added tracks.
+        # Display the five most recently added tracks.
+        recent_tracks = sorted(
+            all_tracks,
+            key=lambda track: track.get("date_added") or "",
+            reverse=True,
+        )[:5]
 
-        for index in reversed(range(len(all_tracks))):
-            if index < len(all_tracks) - 5:
-                break
-
-            track = all_tracks[index]
-
-            title = track["title"]
-            artist = track["artist"]
-
-            self.recent_list.addItem(
-                f"{title}  —  {artist}"
+        for track in recent_tracks:
+            item = QListWidgetItem(
+                f'{track["title"]}  —  {track["artist"]}'
             )
 
-        self.filter_library(self.search_input.text())
+            item.setData(
+                Qt.ItemDataRole.UserRole,
+                track["path"],
+            )
 
-    def filter_library(self, query=""):
+            self.recent_list.addItem(item)
 
-        filtered_tracks = self.library_store.search_tracks(query)
-        saved_tracks = self.library_store.get_tracks()
-        self.visible_tracks = saved_tracks
+        self.filter_tracks(self.search_input.text())
 
-        self.tracks = [
-            Path(track["path"])
-            for track in filtered_tracks
-        ]
+    def filter_tracks(self, query=""):
+        """Filter the visible library without changing playback order."""
 
-        # Disable sorting while rebuilding rows so each row is populated
-        # consistently before Qt is allowed to rearrange the table.
-        self.library.setSortingEnabled(False)
-        self.library.setRowCount(len(filtered_tracks))
-
-        for row, track in enumerate(filtered_tracks):
-
-            duration = float(track["duration"])
-
-            minutes = int(duration // 60)
-            seconds = int(duration % 60)
-
-            values = [
-                track["title"],
-                track["artist"],
-                track["album"],
-                f"{minutes}:{seconds:02d}",
-            ]
-
-            for column, value in enumerate(values):
-
-                item = QTableWidgetItem(str(value))
-
-                # Keep the original file path attached to the title cell.
-                # Qt moves the whole row when sorting, so this data moves too.
-                if column == 0:
-                    item.setData(
-                        Qt.ItemDataRole.UserRole,
-                        str(self.tracks[row]),
-                    )
-
-                item.setTextAlignment(
-                    Qt.AlignmentFlag.AlignVCenter
-                    | Qt.AlignmentFlag.AlignLeft
-                )
-
-                self.library.setItem(row, column, item)
-
-        # Header clicks sort by the selected column. Clicking it again
-        # toggles between ascending and descending order.
-        self.library.setSortingEnabled(True)
-
-        self.track_count.setText(
-            f"{len(self.tracks)} TRACKS"
-        )
-
-        has_query = bool((query or "").strip())
-        no_matches = has_query and len(filtered_tracks) == 0
-        self.library.setVisible(not no_matches)
-        self.empty_search_label.setVisible(no_matches)
-
-            self.track_count.setText(
-                f"{len(self.tracks)} TRACKS"
-        )
-    def filter_tracks(self, query):
-        results = self.library_store.search_tracks(query)
+        results = self.library_store.search_tracks(query or "")
 
         self.visible_tracks = results
+
+        self.library.setSortingEnabled(False)
         self.library.setRowCount(len(results))
 
         for row, track in enumerate(results):
+
             duration = float(track["duration"])
             minutes = int(duration // 60)
             seconds = int(duration % 60)
@@ -711,16 +665,45 @@ class SonarSounds(QMainWindow):
             ]
 
             for column, value in enumerate(values):
+
                 item = QTableWidgetItem(str(value))
+
                 item.setTextAlignment(
                     Qt.AlignmentFlag.AlignVCenter
                     | Qt.AlignmentFlag.AlignLeft
                 )
+
+                # Store the actual file path on the title cell.
+                # This data moves with the row when sorting.
+                if column == 0:
+                    item.setData(
+                        Qt.ItemDataRole.UserRole,
+                        track["path"],
+                    )
+
                 self.library.setItem(row, column, item)
 
-        self.track_count.setText(f"{len(results)} TRACKS")
-        self.no_results_label.setVisible(len(results) == 0)
-        self.library.setVisible(len(results) > 0)
+        # Enable sorting only after the table has been populated.
+        self.library.setSortingEnabled(True)
+
+        self.track_count.setText(
+            f"{len(results)} TRACKS"
+        )
+
+        no_results = len(results) == 0
+
+        self.library.setVisible(not no_results)
+        self.empty_search_label.setVisible(no_results)
+
+        if no_results:
+            if (query or "").strip():
+                self.empty_search_label.setText(
+                    "No matching tracks found."
+                )
+            else:
+                self.empty_search_label.setText(
+                    "Your library is empty. Import some music to get started."
+                )
 
     def import_folder(self):
 
@@ -747,7 +730,6 @@ class SonarSounds(QMainWindow):
                     added += 1
 
             except OSError as error:
-
                 self.statusBar().showMessage(
                     f"Could not import {path.name}: {error}"
                 )
@@ -778,7 +760,7 @@ class SonarSounds(QMainWindow):
         )
 
     def play_selected(self, row=None, column=None):
-        index = (
+        """Play the selected table row using its stored file path."""
 
         visible_row = (
             self.library.currentRow()
@@ -786,9 +768,6 @@ class SonarSounds(QMainWindow):
             else row
         )
 
-        if 0 <= index < len(self.visible_tracks):
-            selected_track = self.visible_tracks[index]
-            selected_path = Path(selected_track["path"])
         if visible_row < 0:
             return
 
@@ -805,28 +784,34 @@ class SonarSounds(QMainWindow):
             return
 
         try:
-            original_index = self.tracks.index(Path(track_path))
+            original_index = self.tracks.index(
+                Path(track_path)
+            )
         except ValueError:
             return
 
         self.play_track(original_index)
 
-            if selected_path in self.tracks:
-                original_index = self.tracks.index(selected_path)
-                self.play_track(original_index)
-
     def play_recent_track(self, item):
-        index = self.recent_list.row(item)
 
-        saved_tracks = self.library_store.get_tracks()
-        track_index = len(saved_tracks) - 1 - index
+        track_path = item.data(
+            Qt.ItemDataRole.UserRole
+        )
 
-        if 0 <= track_index < len(saved_tracks):
-            track_path = Path(saved_tracks[track_index]["path"])
-            if track_path in self.tracks:
-                self.play_track(self.tracks.index(track_path))
+        if not track_path:
+            return
+
+        try:
+            original_index = self.tracks.index(
+                Path(track_path)
+            )
+        except ValueError:
+            return
+
+        self.play_track(original_index)
 
     def play_track(self, index):
+
         if not 0 <= index < len(self.tracks):
             return
 
@@ -839,15 +824,29 @@ class SonarSounds(QMainWindow):
 
         self.player.play()
 
-        saved_tracks = self.library_store.get_tracks()
-        track_info = saved_tracks[index]
+        # Look up metadata by path, not by table row.
+        track_info = next(
+            (
+                item
+                for item in self.library_store.get_tracks()
+                if Path(item["path"]) == track
+            ),
+            None,
+        )
+
+        if track_info is None:
+            self.track_label.setText(track.stem)
+            return
 
         title = track_info["title"]
         artist = track_info["artist"]
-        # Find this track's current visible row. Sorting changes row
-        # positions, but the original playback order remains unchanged.
-        matching_row = -1
 
+        self.track_label.setText(
+            f"{title} — {artist}"
+        )
+
+        # Find the current visible row by its stored path.
+        # This remains correct even after sorting.
         for row in range(self.library.rowCount()):
 
             title_item = self.library.item(row, 0)
@@ -855,43 +854,13 @@ class SonarSounds(QMainWindow):
             if title_item is None:
                 continue
 
-            track_path = title_item.data(
+            visible_path = title_item.data(
                 Qt.ItemDataRole.UserRole
             )
 
-            if track_path == str(track):
-                matching_row = row
-                break
-
-        # Select the song if it is currently visible.
-        for row, visible_track in enumerate(self.visible_tracks):
-            if Path(visible_track["path"]) == track:
+            if visible_path == str(track):
                 self.library.selectRow(row)
                 break
-        if matching_row >= 0:
-
-            title_item = self.library.item(matching_row, 0)
-            artist_item = self.library.item(matching_row, 1)
-
-            title = (
-                title_item.text()
-                if title_item
-                else track.stem
-            )
-
-            artist = (
-                artist_item.text()
-                if artist_item
-                else "Unknown Artist"
-            )
-
-            self.track_label.setText(
-                f"{title} — {artist}"
-            )
-
-            self.library.selectRow(matching_row)
-        else:
-            self.track_label.setText(track.stem)
 
     def toggle_play(self):
 
@@ -920,6 +889,10 @@ class SonarSounds(QMainWindow):
             index = max(0, self.current_index - 1)
             self.play_track(index)
 
+
+# --------------------------------------------------
+# APPLICATION ENTRY POINT
+# --------------------------------------------------
 
 def main():
 
